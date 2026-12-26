@@ -8,7 +8,11 @@ import sys
 from typing import List, Optional
 
 from paperdiff import __version__
-from paperdiff.analyzer import format_markdown_matrix, scan_papers_directory
+from paperdiff.analyzer import (
+    format_markdown_matrix,
+    format_mermaid_contradiction_graph,
+    scan_papers_directory,
+)
 from paperdiff.prompt_builder import build_adversarial_prompt
 
 
@@ -33,6 +37,16 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="OUT.md",
         help="Exporta la matriz comparativa en Markdown a OUT.md.",
     )
+    scan_p.add_argument(
+        "--graph",
+        action="store_true",
+        help="Incluye grafo Mermaid de contradicciones detectadas en la salida Markdown.",
+    )
+    scan_p.add_argument(
+        "--fail-on-contradiction",
+        action="store_true",
+        help="Devuelve codigo de salida 2 si se detectan contradicciones direccionales.",
+    )
 
     prompt_p = subparsers.add_parser(
         "prompt",
@@ -55,6 +69,8 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if args.command == "scan":
         md = format_markdown_matrix(report)
+        if args.graph:
+            md += "\n## Grafo de Contradicciones\n\n" + format_mermaid_contradiction_graph(report)
         if args.report:
             out_path = Path(args.report)
             out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -64,6 +80,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(report.to_json())
         else:
             print(md, end="")
+        if args.fail_on_contradiction and report.contradictions_count > 0:
+            return 2
         return 0
 
     if args.command == "prompt":

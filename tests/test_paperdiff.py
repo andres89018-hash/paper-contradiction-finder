@@ -9,7 +9,12 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from paperdiff.analyzer import analyze_paper, format_markdown_matrix, scan_papers_directory
+from paperdiff.analyzer import (
+    analyze_paper,
+    format_markdown_matrix,
+    format_mermaid_contradiction_graph,
+    scan_papers_directory,
+)
 from paperdiff.cli import main
 from paperdiff.prompt_builder import build_adversarial_prompt
 
@@ -113,6 +118,22 @@ class PromptAndCliTests(unittest.TestCase):
             rc = main(["scan", "carpeta-inexistente-papers"])
         self.assertEqual(rc, 1)
         self.assertIn("Error:", err.getvalue())
+
+    def test_cli_graph_mermaid_and_fail_on_contradiction(self) -> None:
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = main(["scan", str(EXAMPLE_PAPERS_DIR), "--graph", "--fail-on-contradiction"])
+        self.assertEqual(rc, 2)
+        out = buf.getvalue()
+        self.assertIn("```mermaid", out)
+        self.assertIn("CONTRADICTS", out)
+        self.assertIn("Limitaciones y Falsos Positivos Conocidos", out)
+
+    def test_mermaid_graph_renders_nodes(self) -> None:
+        report = scan_papers_directory(EXAMPLE_PAPERS_DIR)
+        g = format_mermaid_contradiction_graph(report)
+        self.assertIn("flowchart LR", g)
+        self.assertIn("P1[", g)
 
 
 if __name__ == "__main__":

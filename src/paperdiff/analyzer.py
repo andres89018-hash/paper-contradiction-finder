@@ -311,4 +311,35 @@ def format_markdown_matrix(report: ScanReport) -> str:
     else:
         lines.append("No se detectaron contradicciones direccionales ni disparidades severas de muestra.")
 
+    lines.extend([
+        "",
+        "## Limitaciones y Falsos Positivos Conocidos",
+        "",
+        "- El detector offline clasifica polaridad por reglas léxicas; estudios con subgrupos mixtos pueden marcarse como `UNCLEAR`.",
+        "- Una disparidad muestral >= 5x no invalida automáticamente un piloto bien diseñado, pero sí exige revisar potencia estadística antes de citarlo.",
+    ])
+
+    return "\n".join(lines) + "\n"
+
+
+def format_mermaid_contradiction_graph(report: ScanReport) -> str:
+    """Render a deterministic Mermaid flowchart of papers and detected contradictions."""
+    lines: List[str] = ["```mermaid", "flowchart LR"]
+    id_map: Dict[str, str] = {}
+    for idx, p in enumerate(report.papers, start=1):
+        nid = f"P{idx}"
+        id_map[p.file] = nid
+        label = f"{p.file} ({p.effect_direction}, n={p.max_n or '?'})"
+        safe_label = label.replace('"', "'")
+        lines.append(f'    {nid}["{safe_label}"]')
+
+    for c in report.contradictions:
+        if len(c.papers) >= 2:
+            src = id_map.get(c.papers[0])
+            dst = id_map.get(c.papers[1])
+            if src and dst:
+                edge = "CONTRADICTS" if c.kind == "DIRECTIONAL_CONTRADICTION" else "SAMPLE_GAP"
+                lines.append(f"    {src} <-->|{edge}| {dst}")
+
+    lines.append("```")
     return "\n".join(lines) + "\n"
