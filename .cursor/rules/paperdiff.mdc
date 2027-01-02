@@ -1,0 +1,12 @@
+---
+description: Use paperdiff deterministic engine (SKILL.md + run.py) when analyzing scientific papers, .bib/.ris/.nbib files, or literature reviews.
+globs: ["**/*.bib", "**/*.ris", "**/*.nbib", "**/*.medline"]
+alwaysApply: false
+---
+
+# paperdiff Literature Review Rule
+
+When analyzing scientific papers, `.bib`/`.ris`/`.nbib` files, or conducting literature reviews:
+1. Follow `SKILL.md` and run `python run.py scan <dir> --json` (with `--bibtex`, `--ris`, or `--nbib` as needed).
+2. Use `python run.py consensus <dir> --json` and `python run.py meta-calc` for quantitative pooling (`Hedges' g`, `DerSimonian-Laird I²`).
+3. Never invent DOIs, sample sizes (`n=`), `p`-values, or heterogeneity stats.

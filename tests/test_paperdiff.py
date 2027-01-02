@@ -462,5 +462,33 @@ class V3FeaturesTests(unittest.TestCase):
         self.assertIn("I² (%)", out)
 
 
+    def test_run_py_launcher(self) -> None:
+        import subprocess
+        import sys
+
+        root = Path(__file__).resolve().parent.parent
+        run_py = root / "run.py"
+        self.assertTrue(run_py.exists())
+        proc = subprocess.run(
+            [sys.executable, str(run_py), "--version"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0)
+        self.assertIn("paperdiff", proc.stdout)
+
+    def test_skill_and_plugin_manifests(self) -> None:
+        root = Path(__file__).resolve().parent.parent
+        for rel in ("SKILL.md", "skills/paperdiff/SKILL.md", ".agents/skills/paperdiff/SKILL.md"):
+            content = (root / rel).read_text(encoding="utf-8")
+            self.assertIn("name: paperdiff", content)
+            self.assertIn("run.py", content)
+        plugin = json.loads((root / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
+        self.assertEqual(plugin["name"], "paper-contradiction-finder")
+        self.assertEqual(plugin["version"], "3.0.0")
+        self.assertEqual(plugin["skills"], "./skills")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,55 +1,58 @@
-# paper-contradiction-finder (`paperdiff`)
+# paper-contradiction-finder (`paperdiff` v3.0.0)
 
-CLI offline en Python (0 dependencias externas, v3.0.0) para estudiantes, investigadores y equipos de ciencia que analizan múltiples resúmenes/notas de papers científicos (`.md`, `.txt`, `.bib`, `.ris`, `.nbib`/`.medline`).
+**Agent Skill + Motor Determinista de Síntesis Científica (`Claude Code · Codex · Antigravity · Cursor` · Python 3.10+ · 0 Dependencias · Tests PASS)**
 
-Keyword: `PAPER`
+Offline deterministic literature review, contradiction detection, GRADE-weighted consensus, and meta-analysis (`Hedges' g`, `DerSimonian-Laird I²`) skill & CLI for `.md`, `.txt`, `.bib`, `.ris`, and `.nbib`/`.medline` files.
 
-## Qué hace
+## Por qué un Skill determinista (y no solo un LLM)
 
-1. **Extracción cuantitativa y BibTeX offline (`paperdiff scan`)**:
-   - Ingesta nativa de archivos `.md`, `.txt`, **BibTeX (`.bib`)**, **RIS (`.ris`)** y **PubMed MEDLINE (`.nbib`/`.medline`)** dentro de la carpeta escaneada o mediante `--bibtex`, `--ris`, `--nbib` (repetibles), extrayendo `title`, `author`, `year`, `doi` y `abstract`/`annote`/`note`.
-   - Extrae porcentajes (`%`), tamaños de muestra (`n=...`), `p`-values (`p < 0.05`, `p = 0.24`), **diseño metodológico** (`meta-analysis`, `systematic review`, `rct`, `cohort`, `observational`, `in vitro/animal`, `preprint`), **peso de evidencia** (`evidence_weight` 0.0–1.0) y dirección del efecto (`POSITIVE`, `NEGATIVE`, `NULL`).
-   - Detecta **contradicciones direccionales** clasificadas por subtipo: `DIRECT_CONTRADICTION`, `UNDERPOWERED_NULL` (estudio nulo con `n < 35` frente a `n >= 100` o RCT/meta-análisis) y `MODERATOR_DIVERGENCE` (dosis o poblaciones explícitas distintas).
-   - Señala **brechas metodológicas** (disparidad fuerte de tamaño de muestra `>= 5x`, ausencia de `n=` o `p-value`, o resultados no significativos `p >= 0.05`).
-   - Exporta una **matriz comparativa** en Markdown (`--report out.md`), JSON (`--json`) o **CSV sistemático** (`--csv out.csv`).
-2. **Prompt de síntesis adversarial (`paperdiff prompt`)**:
-   - Genera un prompt estructurado listo para pegar en cualquier LLM para auditar desacuerdos, variables confusoras y validez externa sin inventar citas.
-3. **Consensus Meter ponderado por GRADE (`paperdiff consensus`)**:
-   - Agrupa papers por tópico y calcula `% Supporting`, `% Null`, `% Contradicting`, `Weighted Score` y veredicto (`STRONG_CONSENSUS`, `MODERATE_CONSENSUS`, `CONTESTED`, `INSUFFICIENT_EVIDENCE`).
-4. **Calculadora meta-analítica (`paperdiff meta-calc`)**:
-   - Calcula tamaños de efecto (Cohen's d, Hedges' g) y pooling de efectos fijos y aleatorios (DerSimonian-Laird, Q de Cochrane, tau², I²) desde `--effects` o `--study`.
+Dejar que un LLM lea a ojo archivos `.bib`, `.ris` o `.nbib` suele producir alucinaciones en tamaños de muestra (`n=`), `p`-values, DOIs o estadísticos de heterogeneidad ($I^2$). `paperdiff` separa la extracción y el cálculo del razonamiento:
 
-## Instalación
+1. **Extracción determinista local (`run.py`)**: parsea `.md`, `.txt`, BibTeX (`.bib`), Zotero/Mendeley (`.ris`) y PubMed MEDLINE (`.nbib`/`.medline`) sin red y sin dependencias externas.
+2. **Cálculo exacto**: clasifica contradicciones direccionales (`DIRECT_CONTRADICTION`, `UNDERPOWERED_NULL`, `MODERATOR_DIVERGENCE`), calcula Consensus Meter ponderado por GRADE y ejecuta meta-análisis de efectos fijos y aleatorios (DerSimonian-Laird, Q de Cochrane, $\tau^2$, $I^2$).
 
-Requiere Python 3.9+ (solo biblioteca estándar).
+## Instalación rápida como Agent Skill
 
-```bash
-pip install -e .
-```
+- **Claude Code**:
+  ```bash
+  claude plugin add https://github.com/andres89018-hash/paper-contradiction-finder
+  ```
+- **Codex CLI / Antigravity / Gemini CLI**:
+  ```bash
+  npx skills add https://github.com/andres89018-hash/paper-contradiction-finder
+  ```
+- **Cursor**:
+  Copia `.cursor/rules/paperdiff.mdc` y `SKILL.md` en tu repositorio (o clona este repo).
 
-O sin instalar:
+### Prompts naturales de ejemplo
 
-```bash
-PYTHONPATH=src python -m paperdiff scan examples/papers
-```
+- *"Analiza los papers en `examples/papers` y `examples/creatine_corpus.bib` con `paperdiff` y dime qué contradicciones hay."*
+- *"Calcula el consenso GRADE por tópico y el meta-análisis DerSimonian-Laird para estos estudios."*
 
-## Uso
+## Uso directo por CLI (0 instalación)
 
 ```bash
-# 1. Escanear carpeta de papers y ver matriz comparativa
-paperdiff scan examples/papers
+# 1. Escanear carpeta y exportar matriz comparativa
+python run.py scan examples/papers --bibtex examples/creatine_corpus.bib --report matriz.md --csv evidencia.csv
 
-# 2. Exportar matriz comparativa a Markdown, CSV o JSON (incluyendo BibTeX)
-paperdiff scan examples/papers --bibtex examples/creatine_corpus.bib --report matriz-papers.md --csv evidencia.csv
-paperdiff scan examples/papers --json
+# 2. Salida JSON estructurada para agentes
+python run.py scan examples/papers --json
 
-# 3. Generar prompt de síntesis adversarial para LLM
-paperdiff prompt examples/papers
+# 3. Consensus Meter por tópico y meta-análisis DerSimonian-Laird
+python run.py consensus examples/papers --json
+python run.py meta-calc --effects "0.45:0.12,0.52:0.15,0.38:0.10"
 
-# 4. Consensus Meter por tópico y meta-análisis DerSimonian-Laird
-paperdiff consensus examples/papers --json
-paperdiff meta-calc --effects "0.45:0.12,0.52:0.15,0.38:0.10"
+# 4. Generar prompt de síntesis adversarial para LLM
+python run.py prompt examples/papers
 ```
+
+## Alcance y Veracidad Técnica
+
+- **Qué verifica con exactitud determinista**:
+  - Extracción estructural y léxica offline de `n=`, porcentajes (`%`), `p-values`, metadatos (`title`, `author`, `year`, `doi`) y diseño metodológico (`meta-analysis`, `systematic review`, `rct`, `cohort`, `observational`, `in vitro/animal`, `preprint`).
+  - Detección de contradicciones direccionales, brechas de poder estadístico (`>= 5x` en tamaño de muestra) y meta-análisis exacto por varianza inversa (`Cohen's d`, `Hedges' g`, `DerSimonian-Laird I²`).
+- **Límites honestos**:
+  - No es un modelo neuronal NLI ni lee PDFs binarios directamente; para matices semánticos complejos en prosa libre genera el prompt adversarial estructurado (`paperdiff prompt`) para auditar desacuerdos sin inventar citas.
 
 ## Tests
 
@@ -59,4 +62,4 @@ PYTHONPATH=src python -m unittest discover -s tests -v
 
 ## Licencia
 
-Apache License 2.0 — Copyright 2026 Andrés Valero. Ver [LICENSE](LICENSE).
+Apache License 2.0. Copyright 2026 Andrés Valero. Ver [LICENSE](LICENSE).
