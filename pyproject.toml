@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "paper-contradiction-finder"
-version = "0.1.0"
+version = "2.0.0"
 description = "Offline CLI that scans scientific paper notes, extracts quantitative claims (%, n=, p-values, effect direction), flags contradictions & methodological gaps, and builds an adversarial synthesis prompt."
 readme = "README.md"
 license = { text = "Apache-2.0" }

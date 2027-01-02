@@ -3,16 +3,24 @@
 from __future__ import annotations
 
 from contextlib import redirect_stderr, redirect_stdout
+import csv
 import io
 import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from paperdiff import __version__
 from paperdiff.analyzer import (
+    analyze_bibtex_file,
     analyze_paper,
+    export_evidence_csv,
     format_markdown_matrix,
     format_mermaid_contradiction_graph,
+    parse_bibtex_entries,
     scan_papers_directory,
 )
 from paperdiff.cli import main
@@ -21,6 +29,7 @@ from paperdiff.prompt_builder import build_adversarial_prompt
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 EXAMPLE_PAPERS_DIR = REPO_ROOT / "examples" / "papers"
+EXAMPLE_BIB = REPO_ROOT / "examples" / "creatine_corpus.bib"
 
 
 class AnalyzerTests(unittest.TestCase):
@@ -134,6 +143,159 @@ class PromptAndCliTests(unittest.TestCase):
         g = format_mermaid_contradiction_graph(report)
         self.assertIn("flowchart LR", g)
         self.assertIn("P1[", g)
+
+
+class V2FeaturesTests(unittest.TestCase):
+    def test_version_is_2_0_0(self) -> None:
+        self.assertEqual(__version__, "2.0.0")
+
+    def test_parse_bibtex_entries_extracts_metadata(self) -> None:
+        bib = (
+            '@article{smith2024,\n'
+            '  title = {Effects of {Creatine} on Memory},\n'
+            '  author = "Smith, Jane and Doe, John",\n'
+            '  year = 2024,\n'
+            '  doi = {10.1000/test.2024},\n'
+            '  abstract = {Topic: creatine. RCT with n=120 improved recall by 14% (p = 0.01).}\n'
+            '}\n'
+        )
+        entries = parse_bibtex_entries(bib)
+        self.assertEqual(len(entries), 1)
+        e = entries[0]
+        self.assertEqual(e["key"], "smith2024")
+        self.assertEqual(e["title"], "Effects of Creatine on Memory")
+        self.assertEqual(e["author"], "Smith, Jane and Doe, John")
+        self.assertEqual(e["year"], "2024")
+        self.assertEqual(e["doi"], "10.1000/test.2024")
+
+    def test_analyze_example_creatine_bibtex(self) -> None:
+        summaries = analyze_bibtex_file(EXAMPLE_BIB)
+        self.assertEqual(len(summaries), 3)
+        keys = {s.citation_key for s in summaries}
+        self.assertEqual(keys, {"avgerinos2018creatine", "rawson2008pilot", "gordji2024elderly"})
+        meta = next(s for s in summaries if s.citation_key == "avgerinos2018creatine")
+        self.assertEqual(meta.study_design, "meta-analysis")
+        self.assertEqual(meta.year, "2018")
+        self.assertEqual(meta.doi, "10.1016/j.exger.2018.04.013")
+        self.assertGreaterEqual(meta.evidence_weight, 0.9)
+
+    def test_scan_directory_auto_ingests_bib_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / "corpus.bib").write_text(EXAMPLE_BIB.read_text(encoding="utf-8"), encoding="utf-8")
+            report = scan_papers_directory(root)
+            self.assertEqual(report.papers_scanned, 3)
+            self.assertGreaterEqual(report.contradictions_count, 1)
+            subtypes = {c.subtype for c in report.contradictions}
+            self.assertIn("UNDERPOWERED_NULL", subtypes)
+
+    def test_study_design_detection_all_categories(self) -> None:
+        cases = [
+            ("This meta-analysis of 10 trials...", "meta-analysis"),
+            ("A systematic review of clinical outcomes...", "systematic review"),
+            ("A double-blind randomized controlled trial (n=120)...", "rct"),
+            ("A prospective longitudinal cohort study...", "cohort"),
+            ("An observational cross-sectional survey...", "observational"),
+            ("An in vitro study using murine mice cells...", "in vitro/animal"),
+            ("Posted as a medRxiv preprint, not peer-reviewed.", "preprint"),
+        ]
+        for text, expected in cases:
+            summary = analyze_paper(text, "sample.md")
+            self.assertEqual(summary.study_design, expected, msg=f"Failed for: {text}")
+
+    def test_evidence_weight_ranking_and_bounds(self) -> None:
+        strong = analyze_paper(
+            "# Strong\nTopic: x\nMeta-analysis with n=600 improved outcome by 10% (p = 0.001).\n",
+            "strong.md",
+        )
+        weak = analyze_paper(
+            "# Weak\nTopic: x\nIn vitro mice pilot with n=12.\n",
+            "weak.md",
+        )
+        self.assertGreater(strong.evidence_weight, weak.evidence_weight)
+        self.assertLessEqual(strong.evidence_weight, 1.0)
+        self.assertGreaterEqual(weak.evidence_weight, 0.0)
+
+    def test_conflict_subtype_underpowered_null(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / "rct.md").write_text(
+                "# RCT\nTopic: vitamin_d\nRandomized controlled trial (n=200) improved mood by 14% (p = 0.01).\n",
+                encoding="utf-8",
+            )
+            (root / "pilot.md").write_text(
+                "# Pilot\nTopic: vitamin_d\nSmall study (n=20) found no significant difference (p = 0.55).\n",
+                encoding="utf-8",
+            )
+            rep = scan_papers_directory(root)
+            dir_conflicts = [c for c in rep.contradictions if c.kind == "DIRECTIONAL_CONTRADICTION"]
+            self.assertEqual(len(dir_conflicts), 1)
+            self.assertEqual(dir_conflicts[0].subtype, "UNDERPOWERED_NULL")
+
+    def test_conflict_subtype_moderator_divergence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / "high_dose.md").write_text(
+                "# High\nTopic: omega3\nIn n=80 elderly adults given 3000mg/day, improved cognition by 11% (p = 0.02).\n",
+                encoding="utf-8",
+            )
+            (root / "low_dose.md").write_text(
+                "# Low\nTopic: omega3\nIn n=75 athletes given 500mg/day, no significant difference was found (p = 0.41).\n",
+                encoding="utf-8",
+            )
+            rep = scan_papers_directory(root)
+            dir_conflicts = [c for c in rep.contradictions if c.kind == "DIRECTIONAL_CONTRADICTION"]
+            self.assertEqual(len(dir_conflicts), 1)
+            self.assertEqual(dir_conflicts[0].subtype, "MODERATOR_DIVERGENCE")
+
+    def test_conflict_subtype_direct_contradiction(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / "a.md").write_text(
+                "# A\nTopic: drug_x\nIn n=120 healthy adults given 10mg/day, improved score by 15% (p = 0.01).\n",
+                encoding="utf-8",
+            )
+            (root / "b.md").write_text(
+                "# B\nTopic: drug_x\nIn n=115 healthy adults given 10mg/day, worsened performance by 12% (p = 0.02).\n",
+                encoding="utf-8",
+            )
+            rep = scan_papers_directory(root)
+            dir_conflicts = [c for c in rep.contradictions if c.kind == "DIRECTIONAL_CONTRADICTION"]
+            self.assertEqual(len(dir_conflicts), 1)
+            self.assertEqual(dir_conflicts[0].subtype, "DIRECT_CONTRADICTION")
+
+    def test_export_evidence_csv_columns_and_rows(self) -> None:
+        report = scan_papers_directory(EXAMPLE_PAPERS_DIR, bibtex_files=[EXAMPLE_BIB])
+        csv_text = export_evidence_csv(report)
+        rows = list(csv.DictReader(io.StringIO(csv_text)))
+        self.assertEqual(len(rows), 6)
+        for col in ("paper", "design", "n", "evidence_weight", "claims", "conflicts"):
+            self.assertIn(col, rows[0])
+        meta_row = next(r for r in rows if "avgerinos2018creatine" in r["paper"])
+        self.assertEqual(meta_row["design"], "meta-analysis")
+        self.assertEqual(meta_row["n"], "281")
+        self.assertIn("UNDERPOWERED_NULL", meta_row["conflicts"])
+
+    def test_cli_bibtex_and_csv_flags(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_csv = Path(tmpdir) / "evidence.csv"
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = main([
+                    "scan",
+                    str(EXAMPLE_PAPERS_DIR),
+                    "--bibtex",
+                    str(EXAMPLE_BIB),
+                    "--csv",
+                    str(out_csv),
+                    "--json",
+                ])
+            self.assertEqual(rc, 0)
+            payload = json.loads(buf.getvalue())
+            self.assertEqual(payload["papers_scanned"], 6)
+            self.assertTrue(out_csv.is_file())
+            csv_rows = list(csv.DictReader(io.StringIO(out_csv.read_text(encoding="utf-8"))))
+            self.assertEqual(len(csv_rows), 6)
 
 
 if __name__ == "__main__":

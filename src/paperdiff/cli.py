@@ -9,6 +9,7 @@ from typing import List, Optional
 
 from paperdiff import __version__
 from paperdiff.analyzer import (
+    export_evidence_csv,
     format_markdown_matrix,
     format_mermaid_contradiction_graph,
     scan_papers_directory,
@@ -27,15 +28,28 @@ def build_parser() -> argparse.ArgumentParser:
 
     scan_p = subparsers.add_parser(
         "scan",
-        help="Escanea una carpeta de resúmenes/notas de papers (.md/.txt) y genera matriz comparativa.",
+        help="Escanea una carpeta de resúmenes/notas de papers (.md/.txt/.bib) y genera matriz comparativa.",
     )
     scan_p.add_argument("directory", help="Ruta a la carpeta con notas de papers.")
+    scan_p.add_argument(
+        "--bibtex",
+        action="append",
+        default=[],
+        metavar="FILE.bib",
+        help="Archivo BibTeX adicional a ingerir (repetible).",
+    )
     scan_p.add_argument("--json", action="store_true", help="Imprime el resultado en formato JSON.")
     scan_p.add_argument(
         "--report",
         default=None,
         metavar="OUT.md",
         help="Exporta la matriz comparativa en Markdown a OUT.md.",
+    )
+    scan_p.add_argument(
+        "--csv",
+        default=None,
+        metavar="OUT.csv",
+        help="Exporta la matriz sistemática de evidencia en CSV a OUT.csv.",
     )
     scan_p.add_argument(
         "--graph",
@@ -53,6 +67,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="Genera un prompt de síntesis adversarial para revisión profunda en LLM.",
     )
     prompt_p.add_argument("directory", help="Ruta a la carpeta con notas de papers.")
+    prompt_p.add_argument(
+        "--bibtex",
+        action="append",
+        default=[],
+        metavar="FILE.bib",
+        help="Archivo BibTeX adicional a ingerir (repetible).",
+    )
 
     return parser
 
@@ -62,7 +83,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = parser.parse_args(argv)
 
     try:
-        report = scan_papers_directory(args.directory)
+        report = scan_papers_directory(args.directory, bibtex_files=getattr(args, "bibtex", None))
     except (OSError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
@@ -75,6 +96,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             out_path = Path(args.report)
             out_path.parent.mkdir(parents=True, exist_ok=True)
             out_path.write_text(md, encoding="utf-8")
+        if args.csv:
+            csv_path = Path(args.csv)
+            csv_path.parent.mkdir(parents=True, exist_ok=True)
+            csv_path.write_text(export_evidence_csv(report), encoding="utf-8")
 
         if args.json:
             print(report.to_json())
