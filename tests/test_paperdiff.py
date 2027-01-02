@@ -146,8 +146,8 @@ class PromptAndCliTests(unittest.TestCase):
 
 
 class V2FeaturesTests(unittest.TestCase):
-    def test_version_is_2_0_0(self) -> None:
-        self.assertEqual(__version__, "2.0.0")
+    def test_version_is_3_0_0(self) -> None:
+        self.assertEqual(__version__, "3.0.0")
 
     def test_parse_bibtex_entries_extracts_metadata(self) -> None:
         bib = (
@@ -296,6 +296,170 @@ class V2FeaturesTests(unittest.TestCase):
             self.assertTrue(out_csv.is_file())
             csv_rows = list(csv.DictReader(io.StringIO(out_csv.read_text(encoding="utf-8"))))
             self.assertEqual(len(csv_rows), 6)
+
+
+class V3FeaturesTests(unittest.TestCase):
+    def test_parse_ris_text_extracts_fields(self) -> None:
+        from paperdiff.importers import parse_ris_text
+
+        ris = (
+            "TY  - JOUR\n"
+            "ID  - smith2025\n"
+            "TI  - Creatine improves working memory\n"
+            "AU  - Smith, J.\n"
+            "PY  - 2025\n"
+            "DO  - 10.1000/test.1\n"
+            "AB  - In n = 120 adults, creatine improved recall by 14% (p = 0.01).\n"
+            "ER  - \n"
+        )
+        refs = parse_ris_text(ris)
+        self.assertEqual(len(refs), 1)
+        self.assertEqual(refs[0].ref_id, "smith2025")
+        self.assertEqual(refs[0].year, "2025")
+        self.assertEqual(refs[0].doi, "10.1000/test.1")
+
+    def test_parse_nbib_text_extracts_fields(self) -> None:
+        from paperdiff.importers import parse_nbib_text
+
+        nbib = (
+            "PMID- 12345678\n"
+            "TI  - Sleep deprivation impairs reaction time.\n"
+            "FAU - Doe, Jane\n"
+            "DP  - 2024 Jan\n"
+            "LID - 10.1000/nbib.2 [doi]\n"
+            "AB  - Reaction time decreased by 18% in n = 80 subjects (p < 0.01).\n\n"
+        )
+        refs = parse_nbib_text(nbib)
+        self.assertEqual(len(refs), 1)
+        self.assertEqual(refs[0].ref_id, "PMID12345678")
+        self.assertEqual(refs[0].year, "2024")
+        self.assertEqual(refs[0].doi, "10.1000/nbib.2")
+
+    def test_scan_directory_auto_ingests_ris_and_nbib(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "a.ris").write_text(
+                "TY  - JOUR\nTI  - Omega-3 supplementation\nPY  - 2024\n"
+                "AB  - Omega-3 supplementation improved cognition by 12% (n = 90, p = 0.02).\nER  - \n",
+                encoding="utf-8",
+            )
+            (root / "b.nbib").write_text(
+                "PMID- 999\nTI  - Omega-3 supplementation\nDP  - 2024\n"
+                "AB  - Omega-3 supplementation impaired cognition by 10% (n = 85, p = 0.03).\n",
+                encoding="utf-8",
+            )
+            report = scan_papers_directory(root)
+            self.assertEqual(report.papers_scanned, 2)
+            self.assertGreaterEqual(report.contradictions_count, 1)
+
+    def test_compute_cohens_d_and_hedges_g(self) -> None:
+        from paperdiff.meta_stats import compute_cohens_d, compute_hedges_g
+
+        d, se_d = compute_cohens_d(12.0, 2.0, 20, 10.0, 2.0, 20)
+        g, se_g = compute_hedges_g(12.0, 2.0, 20, 10.0, 2.0, 20)
+        self.assertAlmostEqual(d, 1.0, places=4)
+        self.assertGreater(se_d, 0.0)
+        self.assertLess(g, d)
+        self.assertLess(se_g, se_d)
+
+    def test_meta_stats_invalid_inputs_raise(self) -> None:
+        from paperdiff.meta_stats import compute_cohens_d, pool_effect_sizes
+
+        with self.assertRaises(ValueError):
+            compute_cohens_d(10.0, 1.0, 1, 9.0, 1.0, 10)
+        with self.assertRaises(ValueError):
+            pool_effect_sizes([])
+        with self.assertRaises(ValueError):
+            pool_effect_sizes([(0.5, 0.0)])
+
+    def test_pool_effect_sizes_low_heterogeneity(self) -> None:
+        from paperdiff.meta_stats import pool_effect_sizes
+
+        res = pool_effect_sizes([(0.40, 0.15), (0.42, 0.14), (0.39, 0.16)])
+        self.assertEqual(res.k_studies, 3)
+        self.assertEqual(res.heterogeneity_level, "LOW")
+        self.assertAlmostEqual(res.i_squared_pct, 0.0, places=4)
+
+    def test_pool_effect_sizes_high_heterogeneity(self) -> None:
+        from paperdiff.meta_stats import pool_effect_sizes
+
+        res = pool_effect_sizes([(0.10, 0.05), (1.20, 0.05), (-0.40, 0.05)])
+        self.assertEqual(res.heterogeneity_level, "HIGH")
+        self.assertGreater(res.i_squared_pct, 75.0)
+        self.assertGreater(res.tau_squared, 0.0)
+
+    def test_consensus_meter_strong_and_contested(self) -> None:
+        from types import SimpleNamespace
+        from paperdiff.meta_stats import compute_consensus_meter
+
+        strong = compute_consensus_meter("creatine", [
+            SimpleNamespace(evidence_weight=0.9, effect_direction="POSITIVE"),
+            SimpleNamespace(evidence_weight=0.8, effect_direction="POSITIVE"),
+            SimpleNamespace(evidence_weight=0.7, effect_direction="POSITIVE"),
+        ])
+        self.assertEqual(strong.verdict, "STRONG_CONSENSUS")
+        self.assertAlmostEqual(strong.supporting_pct, 100.0, places=2)
+
+        contested = compute_consensus_meter("creatine", [
+            SimpleNamespace(evidence_weight=0.8, effect_direction="POSITIVE"),
+            SimpleNamespace(evidence_weight=0.8, effect_direction="NEGATIVE"),
+            SimpleNamespace(evidence_weight=0.5, effect_direction="NULL"),
+        ])
+        self.assertEqual(contested.verdict, "CONTESTED")
+
+    def test_cli_scan_with_ris_and_nbib_flags(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            papers_dir = root / "papers"
+            papers_dir.mkdir()
+            ris_file = root / "extra.ris"
+            ris_file.write_text("TY  - JOUR\nTI  - Test RIS\nAB  - Improved by 10% (n=50, p=0.01).\nER  - \n", encoding="utf-8")
+            nbib_file = root / "extra.nbib"
+            nbib_file.write_text("PMID- 1\nTI  - Test NBIB\nAB  - Decreased by 10% (n=50, p=0.01).\n", encoding="utf-8")
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = main(["scan", str(papers_dir), "--ris", str(ris_file), "--nbib", str(nbib_file), "--json"])
+            self.assertEqual(rc, 0)
+            payload = json.loads(buf.getvalue())
+            self.assertEqual(payload["papers_scanned"], 2)
+
+    def test_cli_consensus_json_and_markdown(self) -> None:
+        examples_dir = Path(__file__).resolve().parents[1] / "examples" / "papers"
+        buf_json = io.StringIO()
+        with redirect_stdout(buf_json):
+            rc = main(["consensus", str(examples_dir), "--json"])
+        self.assertEqual(rc, 0)
+        data = json.loads(buf_json.getvalue())
+        self.assertTrue(len(data) >= 1)
+        self.assertIn("verdict", data[0])
+
+        buf_md = io.StringIO()
+        with redirect_stdout(buf_md):
+            rc2 = main(["consensus", str(examples_dir)])
+        self.assertEqual(rc2, 0)
+        self.assertIn("| Topic | Papers |", buf_md.getvalue())
+
+    def test_cli_meta_calc_effects_json(self) -> None:
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = main(["meta-calc", "--effects", "0.45:0.12,0.52:0.15,0.38:0.10", "--json"])
+        self.assertEqual(rc, 0)
+        data = json.loads(buf.getvalue())
+        self.assertEqual(data["k_studies"], 3)
+        self.assertIn("random_effect", data)
+
+    def test_cli_meta_calc_study_table(self) -> None:
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = main([
+                "meta-calc",
+                "--study", "12.0,2.0,20,10.0,2.0,20",
+                "--study", "11.5,2.2,25,10.0,2.1,25",
+            ])
+        self.assertEqual(rc, 0)
+        out = buf.getvalue()
+        self.assertIn("Meta-Analysis Summary (k=2)", out)
+        self.assertIn("I² (%)", out)
 
 
 if __name__ == "__main__":

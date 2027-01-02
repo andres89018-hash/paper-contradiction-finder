@@ -503,11 +503,26 @@ def _classify_conflict_subtype(
     return ("DIRECT_CONTRADICTION", "")
 
 
+from paperdiff.importers import load_reference_file
+
+
+def analyze_reference_file(ref_path: str | Path, label_prefix: str = "") -> List[PaperSummary]:
+    """Load a .ris, .nbib, or .medline file and analyze each reference entry."""
+    path = Path(ref_path)
+    prefix = label_prefix or path.name
+    summaries: List[PaperSummary] = []
+    for ref in load_reference_file(path):
+        label = f"{prefix}#{ref.ref_id}"
+        summaries.append(analyze_paper(ref.to_markdown_text(), file_label=label, source_format=ref.source_format))
+    return summaries
+
+
 def scan_papers_directory(
     directory: str | Path,
     bibtex_files: Optional[Sequence[str | Path]] = None,
+    reference_files: Optional[Sequence[str | Path]] = None,
 ) -> ScanReport:
-    """Scan all .md, .txt, and .bib files in a directory (plus optional extra .bib files) and detect contradictions & gaps."""
+    """Scan all .md, .txt, .bib, .ris, .nbib, and .medline files in a directory (plus optional extra files) and detect contradictions & gaps."""
     root = Path(directory)
     if not root.exists():
         raise FileNotFoundError(f"No se encontró la carpeta de papers: {directory}")
@@ -516,21 +531,28 @@ def scan_papers_directory(
 
     files = sorted(
         p for p in root.rglob("*")
-        if p.is_file() and p.suffix.lower() in {".md", ".txt", ".bib"}
+        if p.is_file() and p.suffix.lower() in {".md", ".txt", ".bib", ".ris", ".nbib", ".medline"}
     )
 
     papers: List[PaperSummary] = []
     for fpath in files:
         rel = fpath.relative_to(root).as_posix()
-        if fpath.suffix.lower() == ".bib":
+        suffix = fpath.suffix.lower()
+        if suffix == ".bib":
             papers.extend(analyze_bibtex_file(fpath, label_prefix=rel))
+        elif suffix in {".ris", ".nbib", ".medline"}:
+            papers.extend(analyze_reference_file(fpath, label_prefix=rel))
         else:
             text = fpath.read_text(encoding="utf-8", errors="replace")
-            papers.append(analyze_paper(text, file_label=rel, source_format=fpath.suffix.lower().lstrip(".")))
+            papers.append(analyze_paper(text, file_label=rel, source_format=suffix.lstrip(".")))
 
     if bibtex_files:
         for bib in bibtex_files:
             papers.extend(analyze_bibtex_file(bib))
+
+    if reference_files:
+        for ref_file in reference_files:
+            papers.extend(analyze_reference_file(ref_file))
 
     # Group by normalized topic
     by_topic: Dict[str, List[PaperSummary]] = {}
